@@ -3,18 +3,17 @@
 import os
 import math
 import random
+from copy import copy
 from collections import Counter
 
 import torch
 from torch.utils.data import Dataset, Subset
-from datasets import load_dataset
-from ab.nn.util.Const import data_dir
+from ab.nn.transform.age_eval import for_training_transform
 
 __norm_mean = (0.485, 0.456, 0.406)
 __norm_dev = (0.229, 0.224, 0.225)
 
 MINIMUM_ACCURACY = 0.01
-_cache_dir = os.path.join(str(data_dir), 'utkface')
 
 
 def _age_bin(age: float) -> int:
@@ -59,7 +58,11 @@ def _stratified_split_indices(ages, train_ratio=0.70, val_ratio=0.10, seed=42):
     return train_idx, val_idx, test_idx
 
 
-def loader(transform_fn, task):
+def loader(transform_fn, task, eval_transform_fn=None):
+    from datasets import load_dataset
+    from ab.nn.util.Const import data_dir
+
+    _cache_dir = os.path.join(str(data_dir), 'utkface')
     transform = transform_fn((__norm_mean, __norm_dev))
     os.makedirs(_cache_dir, exist_ok=True)
 
@@ -75,8 +78,12 @@ def loader(transform_fn, task):
     train_idx, val_idx, test_idx = _stratified_split_indices(ages, train_ratio=0.70, val_ratio=0.10, seed=42)
 
     train_ds = Subset(full_dataset, train_idx)
-    val_ds = Subset(full_dataset, val_idx)
-    test_ds = Subset(full_dataset, test_idx)
+    evaluation = copy(full_dataset)
+    norm = (__norm_mean, __norm_dev)
+    evaluation.transform = (eval_transform_fn(norm) if eval_transform_fn is not None
+                            else for_training_transform(transform, norm))
+    val_ds = Subset(evaluation, val_idx)
+    test_ds = Subset(evaluation, test_idx)
 
     # Attach held-out test set for final evaluation in your Train.py
     val_ds.held_out_test = test_ds
