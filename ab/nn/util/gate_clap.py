@@ -75,7 +75,7 @@ class Faces(Dataset):
 
 
 @torch.inference_mode()
-def run(args):
+def run(args, *, provenance=None):
     started = time.perf_counter()
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.manual_seed(999)
@@ -125,6 +125,8 @@ def run(args):
         "torchvision": torchvision.__version__, "opencv": cv2.__version__, "pillow": PIL.__version__,
         "elapsed_seconds": time.perf_counter() - started,
     })
+    if provenance:
+        report["input_provenance"] = provenance
     export(args.output, details, report)
     write_csv(args.output / "manifest.csv", (*FIELDS, "apparent_age_std_years"), rows)
     return report

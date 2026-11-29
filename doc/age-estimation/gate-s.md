@@ -1,10 +1,38 @@
 # GATE-s checkpoint reproduction
 
-**Status on 2026-11-29.** The official CLAP2015 checkpoint loads strictly and runs on synthetic inputs. Published CLAP2015 test MAE is 2.42 apparent-age years. Real benchmark images evaluated here: **0**. The user confirmed the licensed crops and split lists are unavailable locally.
+**Status on 2026-11-29.** The public GATE-s CLAP2015 checkpoint achieved **2.414272 years apparent-age MAE** and **0.209791 ε-error** on all **1,079** test filenames using DLDL-v2 crops and MWR annotations. The paper reports **2.42** and **0.21**. Exact agreement of these inputs with GATE's unpublished crops and lists remains unverified. The local measurements also recover Table 6's model complexity at its stated precision and the uncertainty ordering of the three Figure 5 pairs.
 
 Chaewon Lee, JunHyeok Heo and Chang-Su Kim, *GATE: Gaussian-Attentive Transformer for Uncertainty-Aware Age Estimation*, IEEE/CVF CVPR Findings, 2026, pp. 8736–8745, DOI 10.1109/CVPRF71909.2026.00838. The paper names the cwlee00 repository, which describes itself as the official implementation. Pinned source `3bc7bd4fc3b290446cb3c08e5cfccff8e399588b`. [Paper](https://openaccess.thecvf.com/content/CVPR2026F/papers/Lee_GATE_Gaussian-Attentive_Transformer_for_Uncertainty-Aware_Age_Estimation_CVPRF_2026_paper.pdf) · [Supplement](https://openaccess.thecvf.com/content/CVPR2026F/supplemental/Lee_GATE_Gaussian-Attentive_Transformer_CVPRF_2026_supplemental.pdf) · [Official source tree](https://github.com/cwlee00/GATE/tree/3bc7bd4fc3b290446cb3c08e5cfccff8e399588b)
 
 ## Architecture and inference
+
+### Public-asset measurements
+
+Table 6 reports 100.172 million parameters and 18.656 billion FLOPs for single-domain GATE at 224×224. With the released CLAP checkpoint we counted **100,171,778** parameters. A CPU float32 trace of one RGB image through the embedding network counted **18,655,994,624** operations with native multi-head attention fastpath disabled. Both values round to the published numbers. With the fastpath enabled the same profiler counted **18,338,276,096** operations. The difference was entirely in visible linear operations. The profiler counts a multiply-add as one FLOP and omits unsupported operators, including scaled dot-product attention. The JSON records their names and counts. This result describes the fvcore convention and excludes image decoding and the reference-bank search. The paper does not specify the tracing flags.
+
+We also ran the CLAP checkpoint on all six visible portraits in Figure 5 (PDF page 6). The table compares the Gaussian head's center μ and spread σ with the values printed beside each portrait. The final age estimate ŷ uses labeled neighbors and is a separate output.
+
+| Figure age | Example | Paper μ | Measured μ | Paper σ | Measured σ |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 15 | Easy | 16.08 | 16.26 | 3.44 | 3.68 |
+| 15 | Hard | 19.94 | 21.48 | 6.80 | 10.37 |
+| 24 | Easy | 24.28 | 22.41 | 4.17 | 4.13 |
+| 24 | Hard | 29.39 | 29.10 | 13.24 | 18.20 |
+| 50 | Easy | 49.05 | 49.12 | 5.26 | 5.67 |
+| 50 | Hard | 48.71 | 42.14 | 8.98 | 12.05 |
+
+The hard example had higher measured σ in all three pairs. The largest absolute difference from a printed μ was 6.57 years (age 50, hard). These six author-selected images support only an illustration-level comparison. The paper leaves the exact illustration checkpoint and original evaluation crops unidentified. The PDF contains 143×143 CMYK portraits. We extracted the visible objects with pypdf 6.21.4, converted them to RGB with Pillow 13.0.0, and losslessly transferred them to the checkpoint's OpenCV resize, center crop and CLIP normalization pipeline. Differences cannot be attributed to a single cause. The JSON records the PDF digest, RGB pixel digests, checkpoint digest, versions and full-precision outputs. No subject count or dataset MAE is inferred from these portraits.
+
+To repeat, use the camera-ready PDF linked above and the authors' GATE-s CLAP checkpoint linked below. In an isolated environment with the evaluator's dependencies, make `fvcore==0.1.5.post20221221` available for profiling and `pypdf==6.21.4` for figure extraction. Run from the repository root with two CPU threads (`OMP_NUM_THREADS=2` locally). Both commands print JSON.
+
+```sh
+python -m ab.nn.util.gate_profile --checkpoint "$GATE_CLAP_CHECKPOINT"
+python -m ab.nn.util.gate_figure5 --paper "$GATE_PAPER_PDF" --checkpoint "$GATE_CLAP_CHECKPOINT"
+```
+
+The local outputs are `out/gate-assets/table6-public-profile.json` and `out/gate-assets/figure5-public-replay.json`. The five GATE regression tests passed again in 63.287 seconds, with the real-weight and upstream parity tests enabled. The profiling packages were isolated under the ignored output directory.
+
+### Model and age readout
 
 The paper uses a CLIP ViT encoder. Age queries attend to each other and to intermediate patches. A Gaussian distribution predicted from the rank token biases its final attention over the age queries. Narrower distributions concentrate attention over fewer ages. GATE-s trains one domain, GATE-m learns domain-specific tokens in a shared model, and GATE-u shares a token across domains. This integration targets GATE-s.
 
@@ -75,10 +103,56 @@ Local smoke environment: Windows, Python 3.12.10, Torch 2.14.1+cu126, torchvisio
 
 ## Verification and remaining evidence
 
-Final run: all eleven targeted tests passed in 27.445 seconds on CPU, including all optional upstream/weight tests. No training job or benchmark inference was run.
+In the initial integration run, all eleven targeted tests passed in 27.445 seconds on CPU, including the optional upstream and checkpoint tests.
 
 Run `python -m unittest discover -s test -p test_age_foundation.py -v` and `python -m unittest discover -s test -p test_gate_s.py -v`. For the checkpoint tests, set `GATE_CLAP_CHECKPOINT` to the downloaded file. For the parity test, also set `GATE_SOURCE` to the pinned official source root and `CLIP_SOURCE` to the folder containing upstream CLIP's `model.py`. Two CPU threads were used locally.
 
 Strict loading and a CPU zero-input forward produced a finite [1,512] embedding. An independent run compared the original forward graph with the adapter on two seeded synthetic RGB inputs, loading the same authors' weights on both sides. Only the original base constructor was replaced for offline CPU initialization, using the upstream CLIP vision class. The maximum observed absolute difference was 9.54×10⁻⁷. An initial bitwise comparison failed. The regression check uses float32 tolerances of 2×10⁻⁶ absolute and 10⁻⁵ relative. The end-to-end smoke test uses 42 generated reference images and one generated query to cover loading, KNN, rounding and export. All these observations are software checks.
 
-A real run still requires the exact crops and both lists. Its subject count, runtime, per-image predictions, reproduced MAE, ε-error and discrepancy from the paper are pending. For later chronological comparison, obtain MORPH II licensing and evaluate subject-exclusive setting C separately from setting A. For longitudinal comparison, materialize licensed AgeDB pixels or use FG-NET subject IDs and verify label quality before generating pairs.
+The public-input run below establishes performance for an identifiable set of pixels and labels. Confirming an exact reproduction would require evidence tying these inputs to GATE's reference and test files. For later chronological comparison, MORPH II setting C uses a subject-exclusive protocol. AgeDB or FG-NET subject IDs could support a later longitudinal comparison.
+
+### CLAP2015 metadata and CUDA follow-up, 2026-11-29
+
+The original text files are one way to establish the evaluation protocol. An independently sourced index can serve the same purpose if the reference and test membership, label values, folder-to-file mapping and ordering are verified. Crop equivalence is a separate question. The public GATE source history inspected through the pinned commit contains six commits and no CLAP split lists. Both the training and test file pages on the challenge provider's site redirect to a sign-in page. [GATE history](https://github.com/cwlee00/GATE/commits/3bc7bd4fc3b290446cb3c08e5cfccff8e399588b/) · [ChaLearn V1 training files](https://chalearnlap.cvc.uab.cat/dataset/18/data/26/files/) · [test files](https://chalearnlap.cvc.uab.cat/dataset/18/data/28/files/)
+
+MWR publishes a machine-readable CLAP2015 index at commit `200843d4ed52753afdb71d447a0c738ecb71da2c`. The workbook SHA-256 is `0d57440040dfa6ce5af45ad05b8ec815b5c8b481d2f020c0f38a5abc878e7732`. I inspected all rows in Sheet1. Its four columns are `filename`, `age`, `stdv` and `database`. There are 4,691 distinct filenames across 2,476 train, 1,136 validation and 1,079 test records. All age values are integral, span 3–85 years and have positive rater standard deviations. This clarifies MWR's label precision. GATE's count agreement alone leaves its per-image values and crop provenance unresolved. MWR describes MTCNN detection and a face-alignment method in its README. An internal CSV copy for comparison is under Git-ignored `out/gate-assets/mwr-200843d4-metadata/`. [MWR workbook](https://github.com/nhshin-mcl/MWR/blob/200843d4ed52753afdb71d447a0c738ecb71da2c/datalist/clap2015/total_2015.xlsx) · [MWR preprocessing](https://github.com/nhshin-mcl/MWR/blob/200843d4ed52753afdb71d447a0c738ecb71da2c/README.md#preprocessing)
+
+The repository's evaluator also passed an end-to-end CUDA smoke run on an NVIDIA GeForce RTX 4060 Laptop GPU with the verified CLAP checkpoint, batch size 4, seed 999, 42 generated reference images and one generated query. The evaluator reported 6.71 seconds. The fixture deliberately makes all 42 references neighbors and the predicted value matched the hand calculation.
+
+### Full public CLAP2015 evaluation
+
+The DLDL-v2 archive `Align-ChaLearn15.tar.gz` is 33,015,888 bytes, SHA-256 `08fb9e4f6318138f882e6f98d4addec98f1572bed71c994443c6890059bc1fb9`. All 4,691 images decoded to 224×224 RGB-sized color arrays. Every filename and split matched the pinned MWR workbook. We checked all four annotation columns and the row order against the workbook. There were no repeated filenames, byte-identical JPEGs or identical decoded pixel arrays. Identity overlap and near-duplicates remain unmeasured. DLDL-v2 describes its packages as available for academic use. The image archive and per-image outputs are kept outside version control. [DLDL-v2 project](https://csgaobb.github.io/Projects/DLDL-v2.html) · [Academic-use statement](https://github.com/gaobb/DLDL-v2#additional-information) · [Image archive](https://drive.google.com/file/d/17MqLJz8sKUMV_sNrfbMcvF-YLIKCsUWw/view)
+
+We embedded 2,476 training and 1,136 validation images to construct the reference bank. For each of the 1,079 test images, we averaged the apparent ages of its 42 closest reference embeddings and rounded as in the released implementation. Inference used the frozen checkpoint, deterministic preprocessing, seed 999, float32, batch size 16 and two CPU threads. It ran on an RTX 4060 Laptop GPU with the Windows software versions recorded above. The first evaluation took 61.74 seconds, including bank construction and scoring, excluding archive preparation. No hyperparameters were selected using these results.
+
+| Metric | GATE-s paper, CLAP2015 | DLDL-v2 crops + MWR labels |
+| --- | ---: | ---: |
+| MAE (apparent-age years) | 2.42 | 2.414272 |
+| ε-error (unitless) | 0.21 | 0.209791 |
+| Median absolute error (years) | — | 2 |
+| RMSE (years) | — | 3.312710 |
+| Within 1 / 3 / 5 years, inclusive | — | 42.26% / 77.20% / 91.84% |
+
+Independent arithmetic on the exported predictions gave 2,605 total absolute-error years across 1,079 images and 991 predictions within five years. Median, RMSE and ε-error also agreed with the evaluator. The local MAE rounds to 2.41 and differs from the published 2.42 by 0.00573 years. The local ε-error rounds to 0.21. The size of the gaps cannot establish pixel or label equivalence. Possible differences include the initial face crop, annotation precision, list ordering and numerical runtime. The MWR labels used here are integral apparent ages.
+
+To repeat, export the four columns of Sheet1 from the pinned MWR workbook in the original order, including the header. The following conversion, in an environment with openpyxl, produces the exact CSV used locally (SHA-256 `fde2fd074b0c395f355911a8321daf174e13eefbc34abf7e3d081def6164ef18`). Use a fresh output directory each time.
+
+```python
+import csv
+from openpyxl import load_workbook
+
+book = load_workbook("total_2015.xlsx", read_only=True, data_only=True)
+with open("mwr-annotations.csv", "w", newline="", encoding="utf-8") as stream:
+    csv.writer(stream).writerows(book["Sheet1"].values)
+book.close()
+```
+
+```sh
+OMP_NUM_THREADS=2 python -m ab.nn.util.gate_dldl_clap --archive "$DLDL_CLAP_ARCHIVE" --annotations "$MWR_CLAP_CSV" --checkpoint "$GATE_CLAP_CHECKPOINT" --device cuda --batch-size 16 --output out/gate-dldl-clap-01
+```
+
+The runner verifies the image archive and checkpoint digests, checks each image against its annotated split and preserves annotation order. Each output directory contains `summary.json` with data provenance, software versions and age-group metrics, `manifest.csv` with the complete trainval/test membership, and `predictions.csv` with individual predictions and rater dispersion.
+
+A second independent invocation with the same settings took 62.29 seconds. The two prediction CSVs were byte-identical (SHA-256 `505107ae086ef2e6df34bd7e885c9bc87ad2af995bd4706ae56db45afe28af00`). The manifests also matched byte-for-byte, and the summaries differed only in runtime. To exercise the image-to-annotation regression test, set `DLDL_CLAP_ARCHIVE` and `MWR_CLAP_CSV`, then run `python -m unittest discover -s test -p test_gate_dldl_clap.py -v`.
+
+All 12 targeted tests passed for this evaluation: six Phase 0 tests, five GATE tests including strict checkpoint loading and forward parity with the pinned authors' code, and one integration test covering the 4,691 real archive-to-label mappings.
