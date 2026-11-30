@@ -47,3 +47,4 @@ include-package-data = true
 
 [project.optional-dependencies]
 stat = ['nn-stat']
+agedb-hub = ['huggingface_hub']
