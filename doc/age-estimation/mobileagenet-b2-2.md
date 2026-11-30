@@ -6,7 +6,7 @@
 
 The live Hub metadata check resolved `main` to the pinned `b7bc0fa52ece28e00631341b00d3f6001f1b8872`. All 16,488 filenames, ages and identity strings matched the frozen manifest, as did the remote file inventory. The mirror labels its license `other` and refers readers to the original terms. iBUG provides a non-commercial research route, specifies restrictions on further distribution, and directs researchers to request the archive password. No inspected source links the mirror to an iBUG redistribution authorization. [Mirror](https://huggingface.co/datasets/marcelohaps/agedb/tree/b7bc0fa52ece28e00631341b00d3f6001f1b8872) · [iBUG terms and contact](https://ibug.doc.ic.ac.uk/resources/agedb/)
 
-The public JMU Würzburg library catalogue returned zero results for the exact query “AgeDB” with its local and free resource filters. The public search cannot establish whether a supervisor or research group has a private agreement. The local search covered the thesis workspace, likely dataset folders, standard user download/document locations and Hugging Face caches. Only AgeDB metadata was located. Cluster storage was outside the local search. An unsent request for the official archive, permitted storage locations, and clarification of the mirror is in the ignored folder `out/agedb-hf/b22-access-request.txt`. [JMU DBIS query](https://dbis.ur.de/UBW/results?q=AgeDB&availability-filter-free=on&availability-filter-local=on) · [JMU library access](https://www.bibliothek.uni-wuerzburg.de/suchen-ausleihen/elektronische-medien-nutzen/)
+The public JMU Würzburg library catalogue returned zero results for the exact query “AgeDB” with its local and free resource filters. The public search cannot establish whether a supervisor or research group has a private agreement. The local search covered the thesis workspace, likely dataset folders, standard user download/document locations and Hugging Face caches. Only AgeDB metadata was located. Cluster storage was outside the local search. The official access request was sent from the JMU student mailbox on 30 November 2026. Permission for this project and its storage locations remains pending. [JMU DBIS query](https://dbis.ur.de/UBW/results?q=AgeDB&availability-filter-free=on&availability-filter-local=on) · [JMU library access](https://www.bibliothek.uni-wuerzburg.de/suchen-ausleihen/elektronische-medien-nutzen/)
 
 ## Metadata review and output range
 
@@ -18,6 +18,22 @@ The authors' paper reports 568 subjects for 16,488 images. The mirror and the fr
 
 Private metadata reports are `out/agedb-hf/b22-access-check-01.json` and `out/agedb-hf/b22-identity-review-01.json`. Real-image readability, crop provenance and cross-split duplicate review remain pending. [Preparation and audit procedure](agedb-hf-integration.md)
 
+### Held-out age groups
+
+These are counts from the SHA-256-verified manifest, grouped by chronological age using the Phase 0 scorer boundaries. Each image contributes to one row. A person photographed at multiple ages can contribute to several rows.
+
+| Age in years | Test images | Distinct recorded identities |
+| --- | ---: | ---: |
+| 0–12 | 13 | 11 |
+| 13–19 | 94 | 40 |
+| 20–34 | 811 | 103 |
+| 35–49 | 997 | 109 |
+| 50–64 | 791 | 104 |
+| 65 and older | 593 | 77 |
+| **All ages** | **3,299** | **113** |
+
+The youngest group contains only 13 observations. Report its count alongside its eventual error estimate.
+
 ### Duplicate evidence available before image access
 
 We queried the pinned Hub file tree for LFS SHA-256 identifiers, matched each path to its frozen split, and grouped equal identifiers. All 16,488 paths had an identifier. The server lists 16,331 distinct objects. Across 156 repeated-object groups (313 paths), zero groups crossed split or recorded identity. Of these groups, 132 had different filename gender codes and 16 had conflicting age labels. These are server-reported content digests. The authorized JPEGs still require a local decode, pixel-hash and near-duplicate audit. An official release could differ from the mirror. [Pinned mirror](https://huggingface.co/datasets/marcelohaps/agedb/tree/b7bc0fa52ece28e00631341b00d3f6001f1b8872)
@@ -26,11 +42,24 @@ The 3,299 test paths represent 3,275 distinct remote objects. One repeated test 
 
 ### Access through JMU
 
-The shortest documented route is to email the iBUG contact, s.moschoglou@imperial.ac.uk, from the JMU student mailbox using the prepared request. Ask for the official 16,488-image archive and permitted workstation/cluster use. If the supervisor's group already holds the release, ask for the internal path and confirmation that its permission covers this student, project and site. JMU's RDM team (rdm@uni-wuerzburg.de) offers advice on storage and legal/ethical aspects. Only a source grant or an applicable existing institutional agreement resolves image access. [iBUG instructions](https://ibug.doc.ic.ac.uk/resources/agedb/) · [JMU research data services](https://www.uni-wuerzburg.de/en/rdm/services/)
+If a JMU research group already holds the release, its data custodian can confirm whether the agreement covers this student, project and storage site. JMU's RDM team (rdm@uni-wuerzburg.de) offers advice on storage and legal or ethical questions. [iBUG instructions](https://ibug.doc.ic.ac.uk/resources/agedb/) · [JMU research data services](https://www.uni-wuerzburg.de/en/rdm/services/)
 
 ## Executed software check
 
 The runner loaded Git blob `06e54b68d99c6209ec6a7d21d7bb9e0f51aa006d` directly from the sparse repository and verified B2.1 SHA-256 `efc23bce25533e028c88f9dbb90ba76060f3892ae631e7f5dfcbb8746bdb0a08`. It uses the committed AgeDB RGB/direct bicubic 224×224/ImageNet transform and the Phase 0 path-keyed scorer. Predictions remain unrounded. On six generated nonsquare JPEG queries, two independent model loads produced identical per-image predictions. On the first run, median forward latency was **15.96 ms** (mean 15.65 ms, p95 17.10 ms). This measures the Windows CPU/OpenCV software fixture, batch one, one OpenCV thread, two warm-ups. It times synchronous setInput and forward, excluding JPEG decoding and preprocessing. The six-image scoring loop including loading and preprocessing took 0.121 seconds. These timings do not establish AgeDB or on-device performance. The fixture summary and CSV are under `out/b22-mobileage-synthetic-01/`.
+
+The end-to-end fixture audited four generated JPEGs and scored only the two assigned to test. The test read the exported CSV and independently recalculated MAE, RMSE, median absolute error, older-group MAE and median forward latency. It also checked the test paths, group counts, checkpoint and audit digests, source permissions and review record. A separate run against the actual frozen manifest and the metadata-only inspection report stopped before inference and created no results directory.
+
+All 15 focused tests passed in the existing Windows Conda environment. Run the three suites in separate Python processes. In a combined Windows test process, an environment mock in the earlier suites can leave Git unable to read the archived blob.
+
+```powershell
+$py = '..\.conda-env\python.exe'
+$env:TEST_MOBILEAGE_ONNX = '1'
+foreach ($suite in 'test_age_foundation.py', 'test_agedb_integration.py', 'test_mobileage_agedb.py') {
+    & $py -B -m unittest discover -s test -p $suite -v
+    if ($LASTEXITCODE -ne 0) { throw "Failed suite $suite" }
+}
+```
 
 ## Execute after access and audit review
 

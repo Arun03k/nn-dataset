@@ -114,14 +114,16 @@ def score(rows, root):
     return details, report
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=Path("out/age-phase0/subjects.csv"))
     parser.add_argument("--image-root", type=Path, required=True)
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--review", required=True, help="Record the disposition of the audit findings")
     parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if not args.review.strip():
+        parser.error("Record the outcome of the pixel audit review")
     if args.output.exists() or not args.output.resolve().is_relative_to(Path("out").resolve()):
         parser.error("Choose a fresh output directory under out/")
     rows = frozen_rows(args.manifest)
@@ -133,7 +135,8 @@ def main():
     report.update(dataset="AgeDB", target="chronological age", manifest_sha256=FROZEN_SHA,
                   audit_sha256=digest(audit_bytes), image_inventory_sha256=audit_data["image_inventory_sha256"],
                   source=audit_data["source"], source_revision=audit_data["source_revision"],
-                  metadata_sha256=audit_data["metadata_sha256"], review=args.review)
+                  metadata_sha256=audit_data["metadata_sha256"], source_permissions=audit_data["permissions"],
+                  review=args.review.strip())
     export(args.output, details, report)
     print(f"{report['n']} test images, MAE {report['mae_years']:.6f} years; outputs in {args.output}")
 
