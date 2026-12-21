@@ -32,6 +32,13 @@ gid=$(id -g)
 [[ $(kubectl config current-context) == "$ns-context" ]]
 [[ $(kubectl config view --minify -o 'jsonpath={..namespace}') == "$ns" ]]
 k() { kubectl --request-timeout=30s -n "$ns" "$@"; }
+root=$HOME/age-thesis
+test -O "$root" && test -w "$root" || exit 1
+git -C "$root/nn-dataset" rev-parse HEAD
+df -h "$root"
+k auth can-i create jobs.batch
+k get resourcequotas
+if k auth can-i list persistentvolumeclaims --quiet; then k get pvc; fi
 job=rapl-smoke-$(date -u +%Y%m%d%H%M%S)-$$
 dir=$HOME/age-thesis/jobs/$job
 mkdir "$dir"
@@ -79,9 +86,31 @@ spec:
               cd /tmp/check
               printf '%s' '__BUNDLE__' | base64 -d | tar xzf -
               python3 -B -u smoke.py
+              for i in {1..60}; do
+                  if test -e /tmp/probe-finished; then break; fi
+                  sleep 1
+              done
 YAML
 k create --dry-run=server -f job.yaml
 k create -f job.yaml
+probe() {
+    k auth can-i create pods --subresource=exec --quiet || return 1
+    for i in {1..15}; do
+        if k get pods -l "job-name=$job" -o name | grep -q '^pod/'; then break; fi
+        sleep 2
+    done
+    kubectl -n "$ns" wait --timeout=600s --for=condition=Ready pod -l "job-name=$job" || return 1
+    pod=$(k get pod -l "job-name=$job" -o jsonpath='{.items[0].metadata.name}') || return 1
+    [[ "$pod" == "$job"-* ]] || return 1
+    dd if=/dev/urandom of=sample.bin bs=1M count=4 status=none || return 1
+    k exec -i "$pod" -- sh -c 'umask 077; cat > /tmp/sample.bin' < sample.bin || return 1
+    k exec "$pod" -- cat /tmp/sample.bin > returned.bin || return 1
+    cmp sample.bin returned.bin || return 1
+    sha256sum returned.bin
+    k exec "$pod" -- touch /tmp/probe-finished || return 1
+    echo CVL_HOME_ROUNDTRIP_OK
+}
+if ! probe; then echo CVL_HOME_ROUNDTRIP_UNVERIFIED; fi
 for attempt in {1..100}; do
     state=$(k get job "$job" -o 'jsonpath={range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')
     case "$state" in *Complete*|*Failed*) break ;; esac
@@ -92,4 +121,5 @@ k get job "$job"
 k logs "job/$job" | tee smoke.log
 [[ "$state" == *Complete* ]]
 echo RAPL_SMOKE_OK
+exit 0
 '''.replace("__IMAGE__", IMAGE).replace("__BUNDLE__", payload(sys.argv[1])))
