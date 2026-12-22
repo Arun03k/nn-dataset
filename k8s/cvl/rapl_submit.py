@@ -1,4 +1,4 @@
-"""Run from an interactive terminal. Only send the reviewed B3.2 input package to personal CVL storage."""
+"""Submit a private training package from an interactive terminal to personal CVL storage."""
 import argparse
 import base64
 import hashlib
@@ -15,6 +15,7 @@ def encoded(data):
 
 
 def remote_script(job, digest, training):
+    marker, epochs = ("P0_COMPLETE", 50) if job.startswith("p0-") else ("B32_COMPLETE", 30)
     return f"""set -euo pipefail
 umask 077
 cd "$HOME/age-thesis/jobs"
@@ -38,7 +39,7 @@ while true; do
     fi
     if test -s launch.exit; then
         tail -n +$line progress.log
-        if ! grep -Fxq B32_COMPLETE progress.log; then
+        if ! grep -Fxq {marker} progress.log; then
             echo CVL_LAUNCHER_STOPPED
             if test -s train.log; then
                 grep -E '^[A-Za-z]+(Error|Exception):' train.log | cut -d: -f1 | tail -2 || true
@@ -51,7 +52,7 @@ while true; do
 done
 epoch=$(python3 -c 'import json; print("%02d"%json.load(open("selected.json"))["epoch"])')
 echo CVL_RESULT_ARCHIVE
-tar cf - selected.json run.json snapshots/epoch-30/history.json "snapshots/epoch-$epoch/weights.pt"
+tar cf - selected.json run.json snapshots/epoch-{epochs}/history.json "snapshots/epoch-$epoch/weights.pt"
 """
 
 
@@ -61,6 +62,7 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("sha256")
     parser.add_argument("records", type=Path)
+    parser.add_argument("--mobileage-p0", action="store_true")
     args = parser.parse_args()
     private = Path(__file__).resolve().parents[2] / "out"
     if not args.records.resolve().is_relative_to(private.resolve()):
@@ -70,7 +72,8 @@ def main():
     with args.archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != args.sha256:
             sys.exit("Input checksum mismatch")
-    job = "rapl-train-" + time.strftime("%Y%m%d%H%M%S", time.gmtime()) + "-" + secrets.token_hex(3)
+    prefix = "p0-train-" if args.mobileage_p0 else "rapl-train-"
+    job = prefix + time.strftime("%Y%m%d%H%M%S", time.gmtime()) + "-" + secrets.token_hex(3)
     args.records.mkdir(mode=0o700, exist_ok=False)
     (args.records / "job.txt").write_text(job)
     code = Path(__file__).with_name("rapl_train.sh").read_text(encoding="utf-8").encode()

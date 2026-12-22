@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from a fresh private directory in CVL login home containing verified private-inputs.tgz.
+# Shared CVL transport for the RAPL and MobileAgeNet P0 training runners.
 set -euo pipefail
 umask 077
 ns=$(id -un)
@@ -8,9 +8,23 @@ gid=$(id -g)
 [[ "$ns" =~ ^[a-z][a-z0-9-]*$ && $uid -gt 0 && $gid -gt 0 ]]
 [[ $(kubectl config current-context) == "$ns-context" ]]
 [[ $(kubectl config view --minify -o 'jsonpath={..namespace}') == "$ns" ]]
-[[ "$PWD" == "$HOME/age-thesis/jobs/rapl-train-"* && -O . && $(stat -c %a .) == 700 ]]
+[[ "$PWD" == "$HOME/age-thesis/jobs/"* && -O . && $(stat -c %a .) == 700 ]]
 job=${PWD##*/}
-[[ "$job" =~ ^rapl-train-[a-z0-9-]+$ && ! -e job.yaml ]]
+[[ "$job" =~ ^(rapl|p0)-train-[a-z0-9-]+$ && ! -e job.yaml ]]
+epochs=30
+seed=123
+command='python3 -B -u runner.py train inputs images ir50_imdb.pt result'
+artifacts=(weights.pt features.pt errors.csv)
+if [[ "$job" == p0-* ]]; then
+    epochs=50
+    seed=20261208
+    command='CUBLAS_WORKSPACE_CONFIG=:4096:8 python3 -B -u -m ab.nn.util.mobileage_p0 .'
+    artifacts=(weights.pt)
+    previous="$HOME/age-thesis/jobs/rapl-train-20261221180109-dee2af/private-inputs.tgz"
+    [[ -O "$previous" && ! -L "$previous" ]]
+    echo "02ad710649b41295c2626df1e6413e4b98c741e6c570c79a920195295e0f6dc8  $previous" | sha256sum -c - --status
+    echo REVIEWED_ARCHIVE_OK
+fi
 [[ $(df -Pk . | awk 'END {print $4}') -gt 8388608 ]]
 sha256sum -c input.sha256
 k() { kubectl -n "$ns" --request-timeout=180s "$@"; }
@@ -56,7 +70,7 @@ spec:
             limits: {cpu: "6", memory: 16Gi, ephemeral-storage: 22Gi, nvidia.com/gpu: "1"}
           env:
             - {name: HOME, value: /work}
-            - {name: PYTHONHASHSEED, value: "123"}
+            - {name: PYTHONHASHSEED, value: "$seed"}
             - {name: OMP_NUM_THREADS, value: "2"}
             - {name: HF_HUB_OFFLINE, value: "1"}
           command: ["/bin/bash", "-c"]
@@ -67,7 +81,7 @@ spec:
               for i in {1..300}; do test ! -f ready || break; sleep 2; done
               test -f ready
               rc=0
-              python3 -B -u runner.py train inputs images ir50_imdb.pt result > train.log 2>&1 || rc=1
+              $command > train.log 2>&1 || rc=1
               echo \$rc > exit-code
               for i in {1..900}; do test ! -f persisted || break; sleep 2; done
               test -f persisted && exit \$rc
@@ -89,6 +103,21 @@ worker nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 k exec -i "$pod" -- sh -c 'umask 077; cat > private-inputs.tgz' < private-inputs.tgz
 k exec -i "$pod" -- sha256sum -c - < input.sha256
 worker tar xzf private-inputs.tgz
+if [[ "$job" == p0-* ]]; then
+    worker python3 -B -c 'import importlib.util, pathlib, sys
+spec = importlib.util.find_spec("ab")
+if spec is None or spec.origin != "/work/ab/__init__.py": sys.exit("Wrong package")
+from ab.nn.util import mobileage_p0 as p
+if pathlib.Path(p.__file__) != pathlib.Path("/work/ab/nn/util/mobileage_p0.py"): sys.exit("Wrong runner")
+print("P0_IMPORT_OK")'
+    python3 - "$previous" <<'PY' | k exec -i "$pod" -- tar xf -
+import sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as src, tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as dst:
+    for member in src:
+        if member.isfile() and member.name.startswith("images/"):
+            dst.addfile(member, src.extractfile(member))
+PY
+fi
 worker touch ready
 echo TRAIN_STARTED
 mkdir snapshots
@@ -108,7 +137,7 @@ save_file() {
     echo "Persistence failed for $src" >&2
     return 1
 }
-for epoch in {1..30}; do
+for (( epoch=1; epoch<=epochs; epoch++ )); do
     printf -v folder "epoch-%02d" "$epoch"
     while ! worker test -f "result/$folder/history.json" 2>/dev/null; do
         if worker test -f exit-code 2>/dev/null; then
@@ -125,7 +154,7 @@ for epoch in {1..30}; do
     save_file "result/$folder/history.json" "snapshots/$folder/history.json"
     python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[-1]))' "snapshots/$folder/history.json"
     if worker test -f "result/$folder/weights.pt" 2>/dev/null; then
-        for file in weights.pt features.pt errors.csv; do
+        for file in "${artifacts[@]}"; do
             save_file "result/$folder/$file" "snapshots/$folder/$file"
         done
     fi
@@ -134,6 +163,11 @@ for epoch in {1..30}; do
     echo "$epoch" > latest.epoch
     worker cat train.log > train.log.partial && mv train.log.partial train.log
     echo "PERSISTED $epoch"
+done
+for i in {1..90}; do
+    if worker test -f result/selected.json 2>/dev/null; then break; fi
+    if worker test -f exit-code 2>/dev/null; then break; fi
+    sleep 2
 done
 save_file result/selected.json selected.json
 save_file train.log train.log
@@ -148,4 +182,4 @@ print(json.dumps(winner))
 PY
 worker touch persisted
 kubectl -n "$ns" wait --timeout=180s --for=condition=complete "job/$job"
-echo B32_COMPLETE
+if [[ "$job" == p0-* ]]; then echo P0_COMPLETE; else echo B32_COMPLETE; fi
